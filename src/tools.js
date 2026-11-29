@@ -66,10 +66,31 @@ function expandAlias(raw) {
   return out;
 }
 
+// A small model often turns "the iamsrry folder" into C:\Users\<me>\iamsrry
+// instead of the Desktop. When that guessed path does not exist but the same
+// name does sit on the Desktop, use the real one (the user still approves it).
+async function onDesktop(abs) {
+  const name = path.basename(abs);
+  if (!name) return null;
+  const candidate = path.join(locations.desktop, name);
+  const st = await fs.stat(candidate).catch(() => null);
+  return st ? candidate : null;
+}
+
+const LOOKUP_TOOLS = new Set(['list_dir', 'read_file', 'edit_file', 'delete_file']);
+
 async function resolvePath(p, { write = false, tool = '' } = {}) {
   const raw = expandAlias(String(p ?? '.').trim() || '.');
-  const abs = path.resolve(config.workspace, raw);
+  let abs = path.resolve(config.workspace, raw);
   if (insideWorkspace(abs)) return abs;
+
+  if (LOOKUP_TOOLS.has(tool)) {
+    const exists = await fs.stat(abs).catch(() => null);
+    if (!exists) {
+      const real = await onDesktop(abs);
+      if (real) abs = real;
+    }
+  }
 
   if (!config.allowFullAccess) {
     throw new Error(
