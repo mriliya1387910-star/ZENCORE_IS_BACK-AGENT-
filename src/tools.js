@@ -4,6 +4,7 @@ import { exec, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { config } from './config.js';
 import * as memory from './memory.js';
+import { askAccess, isGranted, grantDir } from './permission.js';
 
 const execAsync = promisify(exec);
 
@@ -30,23 +31,52 @@ export const TOOLS_DOC = `1. list_dir     {"path": "."}                         
 5. search_text  {"pattern": "function main", "path": "."}          regex search through files
 6. remember     {"text": "..."}                                    store a durable fact in long-term memory
 7. recall       {"query": "..."}                                   search long-term memory
-8. run_command  {"command": "npm test"}                            run a shell command (needs --shell)`;
+8. run_command  {"command": "npm test"}                            run a shell command (needs --shell)
+Absolute paths (e.g. C:\\Users\\me\\Desktop\\x.txt) are allowed too, but anything
+outside the workspace needs full disk access and the user's permission first.`;
 
-function resolveInside(p) {
+function insideWorkspace(abs) {
+  const rel = path.relative(config.workspace, abs);
+  return !(rel.startsWith('..') || path.isAbsolute(rel));
+}
+
+/** Shown to the human before touching anything outside the project folder. */
+function displayPath(abs) {
+  return insideWorkspace(abs) ? path.relative(config.workspace, abs).split(path.sep).join('/') : abs;
+}
+
+/**
+ * Resolve a tool path. Inside the workspace it is free. Outside it, full-disk
+ * access must be on (`--full-access` / `/fullaccess`) AND the human must allow
+ * this path (or its folder for the rest of the run).
+ */
+async function resolvePath(p, { write = false, tool = '' } = {}) {
   const raw = String(p ?? '.').trim() || '.';
   const abs = path.resolve(config.workspace, raw);
-  const rel = path.relative(config.workspace, abs);
-  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+  if (insideWorkspace(abs)) return abs;
+
+  if (!config.allowFullAccess) {
     throw new Error(
-      `path escapes the workspace: ${raw}. You can only work inside ${config.workspace}. ` +
-        'Write it inside this folder instead (e.g. "name.txt") and tell the user the full path.',
+      `path is outside the workspace: ${abs}. Full disk access is off — restart with --full-access ` +
+        '(or type /fullaccess) and the user will be asked for permission. Meanwhile write inside ' +
+        `${config.workspace} and tell the user the full path.`,
     );
   }
-  return abs;
+  if (isGranted(abs)) return abs;
+
+  const answer = await askAccess({ action: write ? 'write' : 'read', target: abs, tool });
+  if (answer === 'always') {
+    grantDir(path.dirname(abs));
+    return abs;
+  }
+  if (answer === 'once') return abs;
+  throw new Error(
+    `the user denied access to ${abs}. Do not retry this path; ask them where they want to work instead.`,
+  );
 }
 
 async function listDir({ path: p = '.' } = {}) {
-  const root = resolveInside(p);
+  const root = await resolvePath(p, { tool: 'list_dir' });
   const out = [];
   async function walk(dir, depth) {
     const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -55,7 +85,7 @@ async function listDir({ path: p = '.' } = {}) {
       if (entry.name.startsWith('.') && entry.name !== '.env.example') continue;
       if (IGNORE_DIRS.has(entry.name)) continue;
       const full = path.join(dir, entry.name);
-      const rel = path.relative(config.workspace, full).split(path.sep).join('/');
+      const rel = displayPath(full);
       if (entry.isDirectory()) {
         out.push(`${rel}/`);
         if (depth > 1) await walk(full, depth - 1);
@@ -72,7 +102,7 @@ async function listDir({ path: p = '.' } = {}) {
 
 async function readFile({ path: p, offset = 1, limit = 200 } = {}) {
   if (!p) throw new Error('path is required');
-  const abs = resolveInside(p);
+  const abs = await resolvePath(p, { tool: 'read_file' });
   const st = await fs.stat(abs);
   if (st.isDirectory()) throw new Error(`${p} is a directory, use list_dir`);
   if (st.size > 2_000_000) throw new Error(`${p} is too large (${st.size} bytes); use search_text instead`);
@@ -129,7 +159,7 @@ async function writeFile({ path: p, content = '' } = {}) {
       'write_file needs "path" and "content". Example: {"tool": "write_file", "args": {"path": "snake.py", "content": "import turtle"}}',
     );
   }
-  const abs = resolveInside(p);
+  const abs = await resolvePath(p, { write: true, tool: 'write_file' });
   await fs.mkdir(path.dirname(abs), { recursive: true });
   const text = String(content);
   // Overwriting a long file with a short one usually means the model dropped
@@ -193,7 +223,7 @@ async function editFile(args = {}) {
         '. Example: {"tool": "edit_file", "args": {"path": "a.py", "old_string": "old line", "new_string": "new line"}}',
     );
   }
-  const abs = resolveInside(p);
+  const abs = await resolvePath(p, { write: true, tool: 'edit_file' });
   const text = await fs.readFile(abs, 'utf8');
   const count = text.split(old_string).length - 1;
   if (count === 0) {
@@ -244,7 +274,7 @@ const TEXT_EXT = new Set([
 
 async function searchText({ pattern, path: p = '.', flags = 'i' } = {}) {
   if (!pattern) throw new Error('pattern is required');
-  const root = resolveInside(p);
+  const root = await resolvePath(p, { tool: 'search_text' });
   let re;
   try {
     re = new RegExp(pattern, flags);
@@ -271,7 +301,7 @@ async function searchText({ pattern, path: p = '.', flags = 'i' } = {}) {
       const lines = text.split(/\r?\n/);
       for (let i = 0; i < lines.length; i++) {
         if (re.test(lines[i])) {
-          const rel = path.relative(config.workspace, full).split(path.sep).join('/');
+          const rel = displayPath(full);
           hits.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 200)}`);
           if (hits.length >= 80) return;
         }

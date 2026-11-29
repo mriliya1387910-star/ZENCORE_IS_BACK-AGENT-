@@ -5,6 +5,7 @@ import { config } from './config.js';
 import { pickModels } from './lmstudio.js';
 import { runTurn } from './agent.js';
 import * as memory from './memory.js';
+import { setPermissionAsker } from './permission.js';
 import {
   c,
   boot,
@@ -59,6 +60,7 @@ function help() {
   note('/forget <id|all>   drop a memory');
   note('/clear             forget this conversation (keeps memory)');
   note('/status            model / folder / memory');
+  note('/fullaccess        toggle full disk access (asks you before each outside file)');
   note('/exit              quit');
   console.log('');
 }
@@ -86,6 +88,32 @@ async function main() {
   });
   if (!config.embedModel) warn('no embedding model — memory falls back to keyword matching');
 
+  const rl = readline.createInterface({ input, output });
+  const promptText = () => `${c.bold(c.green('> '))}`;
+
+  // Outside the project folder nothing happens without an explicit yes here.
+  setPermissionAsker(async ({ action, target }) => {
+    faceLine.stop();
+    console.log('');
+    warn(`ZENCORE wants to ${action} outside this folder:`);
+    note(target);
+    let ans = '';
+    try {
+      ans = (
+        await rl.question(
+          `  ${c.yellow('[y]')} allow once   ${c.yellow('[a]')} always this folder   ${c.yellow('[N]')} deny › `,
+        )
+      )
+        .trim()
+        .toLowerCase();
+    } catch {
+      return false;
+    }
+    if (ans === 'a' || ans === 'always') return 'always';
+    if (ans === 'y' || ans === 'yes') return 'once';
+    return false;
+  });
+
   const taskIndex = process.argv.indexOf('--task');
   let history = config.freshSession ? [] : memory.loadSession();
   if (config.freshSession) memory.clearSession();
@@ -97,13 +125,11 @@ async function main() {
       process.exit(1);
     }
     await turn(history, task);
+    rl.close();
     return;
   }
 
   if (history.length) note(`session resumed · ${history.length} messages ( /clear to start over )`);
-
-  const rl = readline.createInterface({ input, output });
-  const promptText = () => `${c.bold(c.green('> '))}`;
 
   for (;;) {
     statusBar({
@@ -160,6 +186,13 @@ async function main() {
         note('context cleared');
         continue;
       }
+      if (cmd === 'fullaccess' || cmd === 'full') {
+        config.allowFullAccess = !config.allowFullAccess;
+        note(
+          `full disk access: ${config.allowFullAccess ? 'ON (you are asked before each outside path)' : 'off'}`,
+        );
+        continue;
+      }
       if (cmd === 'status') {
         rule('STATUS');
         note(`model  : ${config.model}`);
@@ -167,6 +200,7 @@ async function main() {
         note(`folder : ${config.workspace}`);
         note(`memory : ${config.memoryDir} (${factsCount()} facts)`);
         note(`shell  : ${config.allowShell ? 'on' : 'off'}`);
+        note(`disk   : ${config.allowFullAccess ? 'full access (asks permission)' : 'folder only'}`);
         console.log('');
         continue;
       }

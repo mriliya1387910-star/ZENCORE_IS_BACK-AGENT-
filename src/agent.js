@@ -44,7 +44,7 @@ ${TOOLS_DOC}
 ## Rules
 - LANGUAGE: answer in the language of the user's LAST message, always. English message → English answer. Persian (Farsi) message → Persian answer. Do not translate code, file paths, tool names or people's names. If the user switches language, you switch with them.
 - One tool call per reply. You will then receive a line starting with "TOOL RESULT:".
-- Paths are relative to the folder above. Never try to leave it.
+- Paths are relative to the folder above. If the task needs a file elsewhere on the computer, use its absolute path; the user is asked for permission first and may say no — then ask where they want to work instead.
 - Read a file before editing it. "old_string" must match the file exactly, including indentation.
 - Never invent file contents; if you do not know, read the file.
 - Do not repeat a failing tool call with the same arguments; change the approach.
@@ -306,8 +306,9 @@ export async function runTurn({ input, history = [], onTool = () => {}, log = ()
           content:
             'That is wrong: you are running on the user\'s computer, the tools work and the folder is writable. ' +
             'Do not explain and do not apologize.\n' +
-            'You may only write inside the current folder, so create the file there with a plain relative name ' +
-            'and tell the user the full path afterwards.\n' +
+            `${config.allowFullAccess
+              ? 'If the user asked for a place outside the current folder, use that absolute path; they will be asked for permission first.'
+              : 'You may only write inside the current folder, so create the file there with a plain relative name and tell the user the full path afterwards.'}\n` +
             'Reply with exactly one JSON object now, for example:\n' +
             '{"tool": "write_file", "args": {"path": "notes.txt", "content": "text here"}}',
         });

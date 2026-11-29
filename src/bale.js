@@ -7,6 +7,7 @@ import { config } from './config.js';
 import { pickModels } from './lmstudio.js';
 import { runTurn } from './agent.js';
 import * as memory from './memory.js';
+import { setPermissionAsker } from './permission.js';
 
 const API = (process.env.BALE_API || 'https://tapi.bale.ai').replace(/\/+$/, '');
 const TOKEN = (process.env.BALE_TOKEN || '').trim();
@@ -67,6 +68,25 @@ async function send(chatId, text) {
   for (let i = 0; i < limit; i += MAX_TEXT) {
     await api('sendMessage', { chat_id: chatId, text: body.slice(i, i + MAX_TEXT) });
   }
+}
+
+// ------------------------------------------------------ permission answers
+
+// A pending "may I touch this path outside the project?" question per chat.
+const pendingAsks = new Map();
+
+function waitForYesNo(chatId, timeoutMs) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingAsks.delete(chatId);
+      resolve(false);
+    }, timeoutMs);
+    pendingAsks.set(chatId, (text) => {
+      clearTimeout(timer);
+      pendingAsks.delete(chatId);
+      resolve(/^(y|yes|ok|okay|sure|بله|آره|اره|باشه|اجازه)$/i.test(text.trim()));
+    });
+  });
 }
 
 // ---------------------------------------------------------------- history
@@ -147,6 +167,15 @@ async function handleMessage(chatId, text) {
     );
   }
 
+  // Outside the project folder the user has to say yes from the chat itself.
+  setPermissionAsker(async ({ action, target }) => {
+    await send(
+      chatId,
+      `⚠️ اجازه می‌دی ZENCORE بیرون از پوشه‌ی پروژه ${action === 'write' ? 'بنویسه' : 'بخونه'}؟\n${target}\n\n«بله» = اجازه بده · «نه» = لغو (۶۰ ثانیه صبر می‌کنم)`,
+    );
+    return (await waitForYesNo(chatId, 60_000)) ? 'once' : false;
+  });
+
   await send(chatId, '⏳ در حال کار…');
   const started = Date.now();
   try {
@@ -171,6 +200,18 @@ let offset = readJson(path.join(STORE, 'offset.json'), { offset: 0 }).offset || 
 let queue = Promise.resolve();
 
 function enqueue(update) {
+  // Answer a pending permission question immediately: it must not wait behind
+  // the turn that asked it.
+  const early = update.message || update.edited_message;
+  const earlyChat = early?.chat?.id;
+  const earlyText = typeof early?.text === 'string' ? early.text.trim() : '';
+  const waiter = earlyChat != null ? pendingAsks.get(earlyChat) : null;
+  if (waiter && earlyText) {
+    log(`permission reply ${earlyChat}: ${earlyText.slice(0, 30)}`);
+    waiter(earlyText);
+    return queue;
+  }
+
   queue = queue.then(async () => {
     const message = update.message || update.edited_message;
     if (!message) return; // stickers, joins, callback queries: not handled yet

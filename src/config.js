@@ -47,6 +47,8 @@ export const config = {
 
   // Tools that can touch the shell are opt-in.
   allowShell: args.includes('--shell'),
+  // Reaching outside the workspace is opt-in and still asks permission each time.
+  allowFullAccess: args.includes('--full-access') || process.env.AGENT_FULL_ACCESS === '1',
   // Start with an empty conversation (long-term memory is kept).
   freshSession: args.includes('--fresh'),
 };
