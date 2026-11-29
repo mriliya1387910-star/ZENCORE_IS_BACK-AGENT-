@@ -45,15 +45,21 @@ function writeJson(file, value) {
 
 async function api(method, payload = {}, timeoutMs = 60_000) {
   let res;
-  try {
-    res = await fetch(`${API}/bot${TOKEN}/${method}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (err) {
-    throw new Error(`${method}: cannot reach Bale (${err.message})`);
+  // Mobile connections drop for a second or two: retry before giving up.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      res = await fetch(`${API}/bot${TOKEN}/${method}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      break;
+    } catch (err) {
+      if (attempt >= 3) throw new Error(`${method}: cannot reach Bale (${err.message})`);
+      log(`${method}: network hiccup, retry ${attempt}/2`);
+      await new Promise((r) => setTimeout(r, attempt * 1000));
+    }
   }
   const json = await res.json().catch(() => null);
   if (!res.ok || !json || json.ok === false) {
@@ -198,6 +204,9 @@ async function handleMessage(chatId, text) {
 
 let offset = readJson(path.join(STORE, 'offset.json'), { offset: 0 }).offset || 0;
 let queue = Promise.resolve();
+// Polling no longer waits for the acknowledgement, so the same update can be
+// fetched twice; handle each update id once.
+const seen = new Set();
 
 function enqueue(update) {
   // Answer a pending permission question immediately: it must not wait behind
@@ -270,6 +279,11 @@ async function main() {
       continue;
     }
     for (const update of updates) {
+      if (typeof update.update_id === 'number') {
+        if (seen.has(update.update_id)) continue;
+        seen.add(update.update_id);
+        if (seen.size > 500) seen.delete(seen.values().next().value);
+      }
       const handled = enqueue(update);
       // Acknowledge only once the update is handled (saving the offset first
       // loses the message for good if a turn dies), but never block polling:
