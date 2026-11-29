@@ -157,6 +157,7 @@ read_file, write_file, delete_file and edit_file are working right now. You CAN 
 - If the user says your last action did not work, do not repeat your old sentence: call the tool again and answer from its new result.
 - When the user asks for a list of files, call list_dir with "depth": 1 and paste the real entries into your answer. Never answer a listing request with a summary that shows nothing.
 - If the user names a file or folder without a path, list_dir on "desktop" first and use the exact name you see. Never invent a path such as C:\\Users\\<name>\\<folder> from memory; a made-up path makes you claim things that are not there.
+- Never create a placeholder, marker or explanatory file to represent an action (no "remove.txt", no empty main.kt, no todo files). Call the tool that performs the action itself.
 - Only answer in plain text when the task is finished.
 The messages above may come from an earlier run of this program; that does not remove any tool.`;
 
@@ -275,6 +276,14 @@ function changeApproach(tool, args) {
   }
   if (tool === 'read_file') {
     return 'read_file needs {"path": "file.py"}. List the folder first if you are not sure of the name.';
+  }
+  if (tool === 'run_command' && !config.allowShell) {
+    return (
+      'Shell access is off, so run_command can never work here and there is no rmdir/del. ' +
+      'Use the file tools instead: to delete a folder with everything inside it call\n' +
+      `{"tool": "delete_file", "args": {"path": "${args?.path || 'desktop\\folder'}", "recursive": true}}\n` +
+      'Never create placeholder or marker files to stand in for an action — do the action.'
+    );
   }
   if (tool === 'delete_file') {
     return (
