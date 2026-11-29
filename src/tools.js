@@ -79,7 +79,32 @@ async function onDesktop(abs) {
 
 const LOOKUP_TOOLS = new Set(['list_dir', 'read_file', 'edit_file', 'delete_file']);
 
-async function resolvePath(p, { write = false, tool = '' } = {}) {
+/**
+ * Paths whose deletion is never a request detail — it is the whole machine.
+ * C:\Users\me, the Desktop itself, Documents, Downloads, a drive root.
+ */
+function broadTarget(abs) {
+  const norm = String(abs).toLowerCase().replace(/[\\/]+$/, '');
+  if (/^[a-z]:$/.test(norm)) return 'a whole drive';
+  const guarded = [
+    [config.workspace, 'the agent project folder'],
+    [locations.home, 'your home folder'],
+    [locations.desktop, 'your whole Desktop'],
+    [locations.documents, 'your Documents folder'],
+    [locations.downloads, 'your Downloads folder'],
+  ];
+  for (const [dir, what] of guarded) {
+    if (!dir) continue;
+    if (norm === path.resolve(dir).toLowerCase().replace(/[\\/]+$/, '')) return what;
+  }
+  return null;
+}
+
+// Deletes outside the project are capped per minute so one bad instruction
+// cannot clear a desktop before anyone notices.
+let lastDelete = { n: 0, at: 0 };
+
+async function resolvePath(p, { write = false, tool = '', forceAsk = false } = {}) {
   const raw = expandAlias(String(p ?? '.').trim() || '.');
   let abs = path.resolve(config.workspace, raw);
   if (insideWorkspace(abs)) return abs;
@@ -99,10 +124,16 @@ async function resolvePath(p, { write = false, tool = '' } = {}) {
         `${config.workspace} and tell the user the full path.`,
     );
   }
-  if (isGranted(abs)) return abs;
+  // Deletes are never covered by an earlier "always this folder": that is how a
+  // granted Desktop turned into deleting everything on it without a question.
+  if (!forceAsk && isGranted(abs)) return abs;
 
-  const answer = await askAccess({ action: write ? 'write' : 'read', target: abs, tool });
-  if (answer === 'always') {
+  const answer = await askAccess({
+    action: forceAsk ? 'delete' : write ? 'write' : 'read',
+    target: abs,
+    tool,
+  });
+  if (answer === 'always' && !forceAsk) {
     // "Yes, always" frees the folder that was asked about — but when the
     // target *is* a folder (e.g. the Desktop itself), grant that folder, not
     // its parent (C:\\Users\\me).
@@ -110,7 +141,7 @@ async function resolvePath(p, { write = false, tool = '' } = {}) {
     grantDir(st && st.isDirectory() ? abs : path.dirname(abs));
     return abs;
   }
-  if (answer === 'once') return abs;
+  if (answer === 'once' || answer === 'always') return abs;
   throw new Error(
     `the user denied access to ${abs}. Do not retry this path; ask them where they want to work instead.`,
   );
@@ -156,10 +187,28 @@ async function deleteFile({ path: p, recursive = false } = {}) {
       'delete_file needs "path". Example: {"tool": "delete_file", "args": {"path": "desktop\\test.html"}}',
     );
   }
-  const abs = await resolvePath(p, { write: true, tool: 'delete_file' });
-  if (abs === path.resolve(config.workspace)) {
-    throw new Error('refusing to delete the workspace folder itself');
+  // Refuse before asking: a broad path must never even reach the human as a
+  // yes/no question, because "yes" there means losing a folder of projects.
+  const tooBroad = broadTarget(path.resolve(config.workspace, expandAlias(String(p).trim() || '.')));
+  if (tooBroad) throw new Error(`refusing to delete ${p}: it is ${tooBroad}. Delete one named file or folder inside it instead.`);
+
+  const abs = await resolvePath(p, { write: true, tool: 'delete_file', forceAsk: true });
+  const broad = broadTarget(abs);
+  if (broad) throw new Error(`refusing to delete ${p}: it is ${broad}. Delete one named file or folder inside it instead.`);
+  // A model handed "delete all folders" once deleted nine paths in a row, kept
+  // going past the point where the user saw anything was wrong.
+  if (!insideWorkspace(abs)) {
+    const now = Date.now();
+    const burst = now - lastDelete.at < 60_000 ? lastDelete.n + 1 : 1;
+    lastDelete = { n: burst, at: now };
+    if (burst > 3) {
+      throw new Error(
+        'stopped: 3 paths outside the project were already deleted in the last minute. ' +
+          'Delete one named path, tell the user what was removed, and wait for them before continuing.',
+      );
+    }
   }
+
   const st = await fs.lstat(abs).catch(() => null);
   if (!st) {
     return `${p} does not exist at ${abs} — nothing to delete (it may already be gone)`;

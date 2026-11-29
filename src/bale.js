@@ -175,13 +175,18 @@ async function handleMessage(chatId, text) {
 
   // Outside the project folder the user has to say yes from the chat itself.
   setPermissionAsker(async ({ action, target }) => {
+    // Deleting outside the project is asked every single time and never becomes
+    // a folder-wide "always": one yes on the Desktop once wiped nine paths.
+    const isDelete = action === 'delete';
     await send(
       chatId,
-      `⚠️ اجازه می‌دی ZENCORE بیرون از پوشه‌ی پروژه ${action === 'write' ? 'بنویسه' : 'بخونه'}؟\n${target}\n\n«بله» = اجازه بده (این پوشه تا پایان اجرا آزاد می‌شه) · «نه» = لغو (۳ دقیقه صبر می‌کنم)`,
+      isDelete
+        ? `🗑️ اجازه‌ی حذف واقعی (برگشت‌ناپذیر):\n${target}\n\n«بله» = همین یکی رو حذف کن · «نه» = لغو (۳ دقیقه صبر می‌کنم)`
+        : `⚠️ اجازه می‌دی ZENCORE بیرون از پوشه‌ی پروژه ${action === 'write' ? 'بنویسه' : 'بخونه'}؟\n${target}\n\n«بله» = اجازه بده (این پوشه تا پایان اجرا آزاد می‌شه) · «نه» = لغو (۳ دقیقه صبر می‌کنم)`,
     );
-    // One "yes" covers this folder for the rest of the run: asking again for
-    // every single file in the same folder is just noise.
-    return (await waitForYesNo(chatId, 180_000)) ? 'always' : false;
+    const ok = await waitForYesNo(chatId, 180_000);
+    if (!ok) return false;
+    return isDelete ? 'once' : 'always';
   });
 
   await send(chatId, '⏳ در حال کار…');
