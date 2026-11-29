@@ -1,5 +1,6 @@
 import path from 'node:path';
 import fsSync from 'node:fs';
+import os from 'node:os';
 
 // Minimal .env loader (no dependencies): KEY=VALUE lines, # comments.
 // Real values already in the environment always win.
@@ -26,6 +27,41 @@ try {
 }
 
 const args = process.argv.slice(2);
+
+function firstExisting(candidates) {
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      if (fsSync.existsSync(candidate)) return path.resolve(candidate);
+    } catch {
+      // unreadable candidate: try the next one
+    }
+  }
+  return null;
+}
+
+// Windows can redirect Desktop/Documents/Downloads into OneDrive, so the real
+// folder is whichever of these actually exists — not just %USERPROFILE%\<name>.
+function shellFolder(name) {
+  const home = os.homedir();
+  return (
+    firstExisting([
+      path.join(home, name),
+      process.env.OneDrive && path.join(process.env.OneDrive, name),
+      process.env.ONEDRIVE && path.join(process.env.ONEDRIVE, name),
+      path.join(home, 'OneDrive', name),
+    ]) || path.join(home, name)
+  );
+}
+
+// The real locations on this computer, so the model never has to guess what
+// "my desktop" means.
+export const locations = {
+  home: os.homedir(),
+  desktop: shellFolder('Desktop'),
+  documents: shellFolder('Documents'),
+  downloads: shellFolder('Downloads'),
+};
 
 export const config = {
   // LM Studio exposes an OpenAI-compatible server on this port by default.

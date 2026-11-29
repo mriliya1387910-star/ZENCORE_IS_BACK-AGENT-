@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { exec, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { config } from './config.js';
+import { config, locations } from './config.js';
 import * as memory from './memory.js';
 import { askAccess, isGranted, grantDir } from './permission.js';
 
@@ -50,8 +50,22 @@ function displayPath(abs) {
  * access must be on (`--full-access` / `/fullaccess`) AND the human must allow
  * this path (or its folder for the rest of the run).
  */
+// "desktop/x.html", "~/x.html" and "%USERPROFILE%\x.html" are what people type;
+// expand them to the real folders instead of creating a "Desktop" folder here.
+function expandAlias(raw) {
+  let out = raw
+    .replace(/^~(?=$|[\\/])/, locations.home)
+    .replace(/^%USERPROFILE%(?=$|[\\/])/i, locations.home);
+  const desktop = out.match(/^(?:desktop|دسکتاپ)(?=$|[\\/])/i);
+  if (desktop) {
+    const rest = out.slice(desktop[0].length).replace(/^[\\/]+/, '');
+    out = rest ? path.join(locations.desktop, rest) : locations.desktop;
+  }
+  return out;
+}
+
 async function resolvePath(p, { write = false, tool = '' } = {}) {
-  const raw = String(p ?? '.').trim() || '.';
+  const raw = expandAlias(String(p ?? '.').trim() || '.');
   const abs = path.resolve(config.workspace, raw);
   if (insideWorkspace(abs)) return abs;
 

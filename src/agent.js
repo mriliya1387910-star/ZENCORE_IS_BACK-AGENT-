@@ -1,4 +1,5 @@
-import { config } from './config.js';
+import path from 'node:path';
+import { config, locations } from './config.js';
 import { chat } from './lmstudio.js';
 import { runTool, TOOL_NAMES, TOOLS_DOC } from './tools.js';
 import { listFacts, searchFacts } from './memory.js';
@@ -30,6 +31,18 @@ Who made you, in Persian: "من زنکور هستم و من رو ایلیا مح
 
 You work inside this folder:
 ${config.workspace}
+
+## Real folders on this computer (these are the exact paths — never guess them)
+Home      ${locations.home}
+Desktop   ${locations.desktop}
+Documents ${locations.documents}
+Downloads ${locations.downloads}
+
+When the user says "desktop", «دسکتاپ» or "my desktop", the file MUST go in
+${locations.desktop}
+exactly — for example {"tool": "write_file", "args": {"path": "${path.join(locations.desktop, 'test.html')}", "content": "..."}}.
+Desktop is NOT the project folder and NOT Documents. Never report a path you were not given:
+after a write_file the TOOL RESULT line contains the real path — repeat that path to the user.
 
 You can inspect and change files with tools.
 
@@ -135,6 +148,7 @@ function trimHistory(history) {
 // stored in the session).
 const DISCIPLINE = `## Reminder: your tools are real and connected
 You are running on the user's computer inside the folder shown at the top.
+The real Desktop is ${locations.desktop} — never the project folder, never Documents.
 read_file, write_file and edit_file are working right now. You CAN create and change files.
 - Never say "I cannot create files", "I don't have access to your computer" or "I am an AI".
 - If the user asks for a file and you know the path and the content, call write_file immediately.
