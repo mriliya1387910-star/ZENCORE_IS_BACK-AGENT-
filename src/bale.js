@@ -270,12 +270,18 @@ async function main() {
       continue;
     }
     for (const update of updates) {
-      // Acknowledge only once the update is actually handled: saving the new
-      // offset first loses the message forever if polling or a turn dies.
-      await enqueue(update);
+      const handled = enqueue(update);
+      // Acknowledge only once the update is handled (saving the offset first
+      // loses the message for good if a turn dies), but never block polling:
+      // a turn can wait minutes for a "yes" sent from the chat, and that
+      // answer itself arrives as a new update.
       if (typeof update.update_id === 'number') {
-        offset = update.update_id + 1;
-        writeJson(path.join(STORE, 'offset.json'), { offset });
+        const id = update.update_id;
+        handled.then(() => {
+          if (id + 1 <= offset) return;
+          offset = id + 1;
+          writeJson(path.join(STORE, 'offset.json'), { offset });
+        });
       }
     }
   }
