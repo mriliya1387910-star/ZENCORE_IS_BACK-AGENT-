@@ -171,9 +171,9 @@ async function handleMessage(chatId, text) {
   setPermissionAsker(async ({ action, target }) => {
     await send(
       chatId,
-      `⚠️ اجازه می‌دی ZENCORE بیرون از پوشه‌ی پروژه ${action === 'write' ? 'بنویسه' : 'بخونه'}؟\n${target}\n\n«بله» = اجازه بده · «نه» = لغو (۶۰ ثانیه صبر می‌کنم)`,
+      `⚠️ اجازه می‌دی ZENCORE بیرون از پوشه‌ی پروژه ${action === 'write' ? 'بنویسه' : 'بخونه'}؟\n${target}\n\n«بله» = اجازه بده · «نه» = لغو (۳ دقیقه صبر می‌کنم)`,
     );
-    return (await waitForYesNo(chatId, 60_000)) ? 'once' : false;
+    return (await waitForYesNo(chatId, 180_000)) ? 'once' : false;
   });
 
   await send(chatId, '⏳ در حال کار…');
@@ -270,9 +270,13 @@ async function main() {
       continue;
     }
     for (const update of updates) {
-      if (typeof update.update_id === 'number') offset = update.update_id + 1;
-      enqueue(update);
-      writeJson(path.join(STORE, 'offset.json'), { offset });
+      // Acknowledge only once the update is actually handled: saving the new
+      // offset first loses the message forever if polling or a turn dies.
+      await enqueue(update);
+      if (typeof update.update_id === 'number') {
+        offset = update.update_id + 1;
+        writeJson(path.join(STORE, 'offset.json'), { offset });
+      }
     }
   }
 }
