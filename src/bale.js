@@ -90,7 +90,7 @@ function waitForYesNo(chatId, timeoutMs) {
     pendingAsks.set(chatId, (text) => {
       clearTimeout(timer);
       pendingAsks.delete(chatId);
-      resolve(/^(y|yes|ok|okay|sure|بله|آره|اره|باشه|اجازه)$/i.test(text.trim()));
+      resolve(/^(y|yes|yep|ok|okay|sure|بله|بلی|آره|اره|آری|باشه|اجازه)$/i.test(text.trim()));
     });
   });
 }
@@ -177,9 +177,11 @@ async function handleMessage(chatId, text) {
   setPermissionAsker(async ({ action, target }) => {
     await send(
       chatId,
-      `⚠️ اجازه می‌دی ZENCORE بیرون از پوشه‌ی پروژه ${action === 'write' ? 'بنویسه' : 'بخونه'}؟\n${target}\n\n«بله» = اجازه بده · «نه» = لغو (۳ دقیقه صبر می‌کنم)`,
+      `⚠️ اجازه می‌دی ZENCORE بیرون از پوشه‌ی پروژه ${action === 'write' ? 'بنویسه' : 'بخونه'}؟\n${target}\n\n«بله» = اجازه بده (این پوشه تا پایان اجرا آزاد می‌شه) · «نه» = لغو (۳ دقیقه صبر می‌کنم)`,
     );
-    return (await waitForYesNo(chatId, 180_000)) ? 'once' : false;
+    // One "yes" covers this folder for the rest of the run: asking again for
+    // every single file in the same folder is just noise.
+    return (await waitForYesNo(chatId, 180_000)) ? 'always' : false;
   });
 
   await send(chatId, '⏳ در حال کار…');

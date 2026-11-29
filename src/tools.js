@@ -17,6 +17,7 @@ export const TOOL_NAMES = [
   'list_dir',
   'read_file',
   'write_file',
+  'delete_file',
   'edit_file',
   'search_text',
   'remember',
@@ -24,14 +25,15 @@ export const TOOL_NAMES = [
   'run_command',
 ];
 
-export const TOOLS_DOC = `1. list_dir     {"path": "."}                                  list a folder tree (depth 3)
+export const TOOLS_DOC = `1. list_dir     {"path": ".", "depth": 1}                      list a folder (depth 1-6, default 3)
 2. read_file    {"path": "src/app.js", "offset": 1, "limit": 200}  read a file with line numbers
 3. write_file   {"path": "notes.txt", "content": "..."}            create or overwrite a file
-4. edit_file    {"path": "a.js", "old_string": "...", "new_string": "..."}  replace an exact, unique snippet
-5. search_text  {"pattern": "function main", "path": "."}          regex search through files
-6. remember     {"text": "..."}                                    store a durable fact in long-term memory
-7. recall       {"query": "..."}                                   search long-term memory
-8. run_command  {"command": "npm test"}                            run a shell command (needs --shell)
+4. delete_file  {"path": "notes.txt"}                              DELETE a file from the disk
+5. edit_file    {"path": "a.js", "old_string": "...", "new_string": "..."}  replace an exact, unique snippet
+6. search_text  {"pattern": "function main", "path": "."}          regex search through files
+7. remember     {"text": "..."}                                    store a durable fact in long-term memory
+8. recall       {"query": "..."}                                   search long-term memory
+9. run_command  {"command": "npm test"}                            run a shell command (needs --shell)
 Absolute paths (e.g. C:\\Users\\me\\Desktop\\x.txt) are allowed too, but anything
 outside the workspace needs full disk access and the user's permission first.`;
 
@@ -80,7 +82,11 @@ async function resolvePath(p, { write = false, tool = '' } = {}) {
 
   const answer = await askAccess({ action: write ? 'write' : 'read', target: abs, tool });
   if (answer === 'always') {
-    grantDir(path.dirname(abs));
+    // "Yes, always" frees the folder that was asked about — but when the
+    // target *is* a folder (e.g. the Desktop itself), grant that folder, not
+    // its parent (C:\\Users\\me).
+    const st = await fs.stat(abs).catch(() => null);
+    grantDir(st && st.isDirectory() ? abs : path.dirname(abs));
     return abs;
   }
   if (answer === 'once') return abs;
@@ -89,8 +95,9 @@ async function resolvePath(p, { write = false, tool = '' } = {}) {
   );
 }
 
-async function listDir({ path: p = '.' } = {}) {
+async function listDir({ path: p = '.', depth = 3 } = {}) {
   const root = await resolvePath(p, { tool: 'list_dir' });
+  const maxDepth = Math.max(1, Math.min(6, Number(depth) || 3));
   const out = [];
   async function walk(dir, depth) {
     const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -110,8 +117,36 @@ async function listDir({ path: p = '.' } = {}) {
       if (out.length >= 400) return;
     }
   }
-  await walk(root, 3);
+  await walk(root, maxDepth);
   return out.length ? out.join('\n') : '(empty folder)';
+}
+
+async function deleteFile({ path: p } = {}) {
+  if (!p) {
+    throw new Error(
+      'delete_file needs "path". Example: {"tool": "delete_file", "args": {"path": "desktop\\test.html"}}',
+    );
+  }
+  const abs = await resolvePath(p, { write: true, tool: 'delete_file' });
+  if (abs === path.resolve(config.workspace)) {
+    throw new Error('refusing to delete the workspace folder itself');
+  }
+  const st = await fs.lstat(abs).catch(() => null);
+  if (!st) {
+    return `${p} does not exist at ${abs} — nothing to delete (it may already be gone)`;
+  }
+  if (st.isDirectory()) {
+    const left = await fs.readdir(abs).catch(() => ['?']);
+    if (left.length) {
+      throw new Error(`${p} is a folder with ${left.length} item(s) at ${abs}; delete those files first`);
+    }
+    await fs.rmdir(abs);
+  } else {
+    await fs.unlink(abs);
+  }
+  const still = await fs.lstat(abs).catch(() => null);
+  if (still) throw new Error(`failed to delete ${p} at ${abs}: it still exists`);
+  return `deleted ${p} at ${abs}\nVerified: the path no longer exists on disk.`;
 }
 
 async function readFile({ path: p, offset = 1, limit = 200 } = {}) {
@@ -360,6 +395,7 @@ const HANDLERS = {
   list_dir: listDir,
   read_file: readFile,
   write_file: writeFile,
+  delete_file: deleteFile,
   edit_file: editFile,
   search_text: searchText,
   remember,

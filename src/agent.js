@@ -149,9 +149,13 @@ function trimHistory(history) {
 const DISCIPLINE = `## Reminder: your tools are real and connected
 You are running on the user's computer inside the folder shown at the top.
 The real Desktop is ${locations.desktop} — never the project folder, never Documents.
-read_file, write_file and edit_file are working right now. You CAN create and change files.
+read_file, write_file, delete_file and edit_file are working right now. You CAN create, change and delete files.
 - Never say "I cannot create files", "I don't have access to your computer" or "I am an AI".
 - If the user asks for a file and you know the path and the content, call write_file immediately.
+- Deleting a file means calling delete_file with its path. write_file with empty content only empties the file; it does NOT delete anything.
+- Never claim you deleted, created or changed something unless a TOOL RESULT line said so. If there is no tool result, call the tool first.
+- If the user says your last action did not work, do not repeat your old sentence: call the tool again and answer from its new result.
+- When the user asks for a list of files, call list_dir with "depth": 1 and paste the real entries into your answer. Never answer a listing request with a summary that shows nothing.
 - Only answer in plain text when the task is finished.
 The messages above may come from an earlier run of this program; that does not remove any tool.`;
 
