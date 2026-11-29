@@ -237,6 +237,17 @@ function syntaxProblem(abs, ext, text) {
   return null;
 }
 
+/**
+ * Small models sometimes double-escape their JSON, so a five-line script
+ * arrives as one line with literal \n and indentation. Real code never looks
+ * like that, so flatten that case back into real line breaks.
+ */
+function unflattenEscapes(text) {
+  if (/\n/.test(text)) return text;
+  if (!/\\n[ \t]{2,}/.test(text) && !/\\n/.test(text.replace(/\\\\n/g, ''))) return text;
+  return text.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').replace(/\\t/g, '\t');
+}
+
 async function writeFile({ path: p, content = '' } = {}) {
   if (!p) {
     throw new Error(
@@ -244,8 +255,18 @@ async function writeFile({ path: p, content = '' } = {}) {
     );
   }
   const abs = await resolvePath(p, { write: true, tool: 'write_file' });
+  const rawText = String(content);
+  const existing = await fs.stat(abs).catch(() => null);
+  // Emptying a file is not deleting it: that mistake made the agent report a
+  // removal while the file stayed on disk.
+  if (!rawText.trim() && existing) {
+    throw new Error(
+      `write_file with empty content only empties ${p}; it does not delete anything. ` +
+        `To remove it, call delete_file: {"tool": "delete_file", "args": {"path": "${p}"}}.`,
+    );
+  }
+  const text = unflattenEscapes(rawText);
   await fs.mkdir(path.dirname(abs), { recursive: true });
-  const text = String(content);
   // Overwriting a long file with a short one usually means the model dropped
   // code it did not need to touch. Warn instead of trusting the rewrite.
   let shrinkWarning = '';
