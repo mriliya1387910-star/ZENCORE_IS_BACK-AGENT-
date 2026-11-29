@@ -28,7 +28,7 @@ export const TOOL_NAMES = [
 export const TOOLS_DOC = `1. list_dir     {"path": ".", "depth": 1}                      list a folder (depth 1-6, default 3)
 2. read_file    {"path": "src/app.js", "offset": 1, "limit": 200}  read a file with line numbers
 3. write_file   {"path": "notes.txt", "content": "..."}            create or overwrite a file
-4. delete_file  {"path": "notes.txt"}                              DELETE a file from the disk
+4. delete_file  {"path": "notes.txt", "recursive": true}           DELETE a file or a whole folder
 5. edit_file    {"path": "a.js", "old_string": "...", "new_string": "..."}  replace an exact, unique snippet
 6. search_text  {"pattern": "function main", "path": "."}          regex search through files
 7. remember     {"text": "..."}                                    store a durable fact in long-term memory
@@ -118,10 +118,18 @@ async function listDir({ path: p = '.', depth = 3 } = {}) {
     }
   }
   await walk(root, maxDepth);
-  return out.length ? out.join('\n') : '(empty folder)';
+  if (out.length) return out.join('\n');
+  // Nothing visible is not the same as nothing there: .git and friends are
+  // hidden from the tree but still block removing the folder.
+  const hidden = (await fs.readdir(root).catch(() => [])).filter(
+    (n) => n.startsWith('.') || IGNORE_DIRS.has(n),
+  );
+  return hidden.length
+    ? `(no visible entries, but these hidden/ignored ones exist: ${hidden.join(', ')})`
+    : '(empty folder)';
 }
 
-async function deleteFile({ path: p } = {}) {
+async function deleteFile({ path: p, recursive = false } = {}) {
   if (!p) {
     throw new Error(
       'delete_file needs "path". Example: {"tool": "delete_file", "args": {"path": "desktop\\test.html"}}',
@@ -136,11 +144,17 @@ async function deleteFile({ path: p } = {}) {
     return `${p} does not exist at ${abs} — nothing to delete (it may already be gone)`;
   }
   if (st.isDirectory()) {
+    // Hidden entries (.git, .env) count too: list_dir does not show them, but
+    // Windows refuses to remove a folder that still contains them.
     const left = await fs.readdir(abs).catch(() => ['?']);
-    if (left.length) {
-      throw new Error(`${p} is a folder with ${left.length} item(s) at ${abs}; delete those files first`);
+    if (left.length && !recursive) {
+      throw new Error(
+        `${p} is a folder at ${abs} and still contains ${left.length} item(s), including hidden ones ` +
+        `(${left.slice(0, 5).join(', ')}). To delete the folder with everything inside it, call ` +
+        `delete_file again with {"path": "${p}", "recursive": true}.`,
+      );
     }
-    await fs.rmdir(abs);
+    await fs.rm(abs, { recursive: Boolean(recursive), force: false, maxRetries: 3 });
   } else {
     await fs.unlink(abs);
   }

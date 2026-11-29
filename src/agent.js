@@ -246,12 +246,13 @@ function languageCorrection(input) {
 }
 
 // The model sometimes narrates a change it never made ("I've created snake.py").
-const CLAIM = /\b(created|written|wrote|saved|updated|edited|modified|added|fixed|applied|changed)\b|ساختم|نوشتم|ذخیره کردم|ویرایش کردم|اصلاح کردم|تغییر دادم|اضافه کردم/i;
+const CLAIM =
+  /\b(created|written|wrote|saved|updated|edited|modified|added|fixed|applied|changed|deleted|removed)\b|ساختم|نوشتم|ذخیره کردم|ویرایش کردم|اصلاح کردم|تغییر دادم|اضافه کردم|پاک (شد|کردم)|حذف (شد|کردم)/i;
 const CREATE_ASK =
-  /(create|make|build|write|add|fix|edit|draw|save|change|update|بساز|درست|بنویس|ایجاد|اضافه|اصلاح|بکش|رسم|ذخیره|تغییر)/i;
+  /(create|make|build|write|add|fix|edit|draw|save|change|update|delete|remove|بساز|درست|بنویس|ایجاد|اضافه|اصلاح|بکش|رسم|ذخیره|تغییر|پاک|حذف)/i;
 
-function claimsWorkItNeverDid(answer, input, wroteSomething) {
-  return !wroteSomething && CLAIM.test(answer) && CREATE_ASK.test(input);
+function claimsWorkItNeverDid(answer, input, didSomething) {
+  return !didSomething && CLAIM.test(answer) && CREATE_ASK.test(input);
 }
 
 // Shown to the model when it repeats a call that already failed.
@@ -273,6 +274,13 @@ function changeApproach(tool, args) {
   }
   if (tool === 'read_file') {
     return 'read_file needs {"path": "file.py"}. List the folder first if you are not sure of the name.';
+  }
+  if (tool === 'delete_file') {
+    return (
+      'delete_file removes one file. A folder that still contains anything needs the flag:\n' +
+      `{"tool": "delete_file", "args": {"path": "${args?.path || 'desktop\\folder'}", "recursive": true}}\n` +
+      'Never say something was deleted unless the tool result said it was.'
+    );
   }
   return `Change the arguments of ${tool} or use a different tool. Repeating the same call gives the same error.`;
 }
@@ -305,7 +313,7 @@ export async function runTurn({ input, history = [], onTool = () => {}, log = ()
   // signature -> how many times it was sent, and whether it failed last time
   const seen = new Map();
   let consecutiveFailures = 0;
-  let wroteSomething = false;
+  let didSomething = false;
 
   for (let step = 1; step <= config.maxSteps; step++) {
     const reply = await chat([...messages, { role: 'system', content: DISCIPLINE }]);
@@ -347,7 +355,7 @@ export async function runTurn({ input, history = [], onTool = () => {}, log = ()
       }
 
       // It says it changed a file, but no write tool ran in this turn.
-      if (nudged < 2 && claimsWorkItNeverDid(answer, input, wroteSomething)) {
+      if (nudged < 2 && claimsWorkItNeverDid(answer, input, didSomething)) {
         nudged++;
         log('model claimed a file change it never made — correcting it');
         messages.push({ role: 'assistant', content: reply });
@@ -387,7 +395,7 @@ export async function runTurn({ input, history = [], onTool = () => {}, log = ()
       try {
         result = await runTool(call.tool, call.args);
         consecutiveFailures = 0;
-        if (call.tool === 'write_file' || call.tool === 'edit_file') wroteSomething = true;
+        if (['write_file', 'edit_file', 'delete_file'].includes(call.tool)) didSomething = true;
         seen.set(signature, { count: (previous?.count || 0) + 1, failed: false });
       } catch (err) {
         error = err.message;
