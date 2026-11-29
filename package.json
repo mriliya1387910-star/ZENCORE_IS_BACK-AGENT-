@@ -1,0 +1,20 @@
+{
+  "name": "zencore-agent",
+  "version": "1.0.0",
+  "description": "Local coding agent powered by Qwen3-4B via LM Studio, with long-term memory and file tools",
+  "type": "module",
+  "main": "src/cli.js",
+  "bin": {
+    "zencore": "./src/cli.js"
+  },
+  "scripts": {
+    "start": "node src/cli.js",
+    "bot": "node src/bale.js",
+    "mem": "node src/mem.js",
+    "smoke": "node src/cli.js --task \"List the files in this folder and tell me what the project is.\""
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}
