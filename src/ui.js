@@ -22,7 +22,7 @@ const len = (s) => plain(s).length;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const digits = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 10)).join('');
 
-function cols() {
+export function cols() {
   return Math.min(100, Math.max(38, process.stdout.columns || 80));
 }
 
@@ -39,6 +39,34 @@ export function pad(text, width) {
 export function fit(text, width) {
   const s = String(text);
   return len(s) > width ? `${plain(s).slice(0, Math.max(0, width - 1))}…` : s;
+}
+
+/** Break plain text into rows no wider than `width` visible characters. */
+export function wrapText(text, width) {
+  const limit = Math.max(1, width);
+  const words = String(text).replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  const rows = [];
+  let row = '';
+  for (const word of words) {
+    let rest = word;
+    while (len(rest) > limit) {
+      if (row) {
+        rows.push(row);
+        row = '';
+      }
+      rows.push(rest.slice(0, limit));
+      rest = rest.slice(limit);
+    }
+    if (!rest) continue;
+    if (!row) row = rest;
+    else if (len(row) + 1 + len(rest) <= limit) row += ` ${rest}`;
+    else {
+      rows.push(row);
+      row = rest;
+    }
+  }
+  if (row) rows.push(row);
+  return rows;
 }
 
 /* ---------------------------------------------------------------- face ---- */
@@ -62,26 +90,39 @@ export function face(mood = 'normal', frame = 0) {
 export function createFaceLine() {
   let timer = null;
   let frame = 0;
+  let mood = 'thinking';
 
-  const draw = (mood) => {
+  const draw = () => {
     if (!tty) return;
-    process.stdout.write(`\r\x1b[2K  ${c.dim(face(mood, frame))}  ${c.fade('working…')}`);
+    const line = `  ${c.dim(face(mood, frame))}  ${c.fade('working…')}`;
+    process.stdout.write(`\r\x1b[2K${fit(line, cols())}`);
     frame++;
   };
 
+  const onResize = () => {
+    if (!timer) return;
+    process.stdout.write('\r\x1b[2K');
+    draw();
+  };
+
   return {
-    start(mood = 'thinking') {
+    start(next = 'thinking') {
       if (timer || !tty) return;
-      draw(mood);
-      timer = setInterval(() => draw(mood), 400);
+      mood = next;
+      frame = 0;
+      draw();
+      timer = setInterval(draw, 400);
+      process.stdout.on('resize', onResize);
     },
-    set(mood) {
-      draw(mood);
+    set(next) {
+      mood = next;
+      draw();
     },
     stop() {
       if (!timer) return;
       clearInterval(timer);
       timer = null;
+      process.stdout.off('resize', onResize);
       if (tty) process.stdout.write('\r\x1b[2K');
     },
   };
@@ -161,7 +202,7 @@ export function statusBar({ model, facts, shell, state = 'READY' }) {
     c.dim(`${facts} facts`),
     c.dim(`shell ${shell ? 'on' : 'off'}`),
   ];
-  console.log(`  ${bits.join(c.fade('   ·   '))}`);
+  console.log(`  ${fit(bits.join(c.fade('   ·   ')), cols() - 2)}`);
 }
 
 /* ----------------------------------------------------------- chat lines ---- */
@@ -170,36 +211,52 @@ export function userLine(text) {
   console.log(`\n${c.green('you ›')} ${text}`);
 }
 
-export function agentLine(text, { stream = false } = {}) {
-  const body = String(text).trim();
-  if (!body) return;
-  const lines = body.split(/\r?\n/);
-  console.log(`\n${c.bold(c.green('ZENCORE ›'))} ${lines[0]}`);
-  for (const line of lines.slice(1)) console.log(`          ${line}`);
-  if (stream) return;
+export function agentLine(text) {
+  const body = String(text).replace(/\s+$/, '');
+  if (!body.trim()) return;
+  const indent = ' '.repeat(10);
+  const width = Math.max(20, cols() - 10);
+  const rows = [];
+  for (const para of body.split(/\r?\n/)) {
+    if (!para.trim()) rows.push('');
+    else rows.push(...wrapText(para, width));
+  }
+  console.log('');
+  rows.forEach((row, i) => {
+    console.log(i === 0 ? `${c.bold(c.green('ZENCORE ›'))} ${row}` : `${indent}${row}`);
+  });
   console.log('');
 }
 
 export function toolLine({ tool, args, result, error }) {
+  const W = cols();
   const argText = Object.entries(args || {})
     .map(([k, v]) => `${k}=${typeof v === 'string' ? JSON.stringify(v.slice(0, 60)) : JSON.stringify(v)}`)
     .join(' ');
-  console.log(`  ${c.green('⚙')} ${c.green(tool)} ${c.fade(argText)}`);
-  const flat = String(result ?? '').replace(/\s*\n\s*/g, ' ⏎ ');
-  const line = flat.length > 300 ? `${flat.slice(0, 300)}…` : flat;
-  console.log(`    ${error ? c.red(line) : c.dim(line)}`);
+  console.log(`  ${c.green('⚙')} ${c.green(tool)} ${c.fade(fit(argText, Math.max(10, W - 8)))}`);
+
+  const flat = String(result ?? '').replace(/\s*\n\s*/g, ' ⏎ ').trim();
+  if (!flat) return;
+  const rows = wrapText(flat, Math.max(20, W - 4));
+  const shown = rows.slice(0, 4);
+  if (rows.length > shown.length) shown[shown.length - 1] = `${shown[shown.length - 1]} …`;
+  for (const row of shown) console.log(`    ${error ? c.red(row) : c.dim(row)}`);
 }
 
 export function note(text) {
-  console.log(c.dim(`  ${text}`));
+  for (const row of wrapText(text, cols() - 2)) console.log(c.dim(`  ${row}`));
 }
 
 export function warn(text) {
-  console.log(c.yellow(`  ${text}`));
+  for (const row of wrapText(text, cols() - 2)) console.log(c.yellow(`  ${row}`));
 }
 
 export function error(text) {
-  console.log(`\n  ${c.red('■')} ${c.red(text)}\n`);
+  const rows = wrapText(text, cols() - 4);
+  if (!rows.length) return console.log('');
+  console.log('');
+  rows.forEach((row, i) => console.log(i === 0 ? `  ${c.red('■')} ${c.red(row)}` : `    ${c.red(row)}`));
+  console.log('');
 }
 
 export function rule(label = '') {

@@ -19,6 +19,7 @@ import {
   warn,
   error,
   rule,
+  cols,
 } from './ui.js';
 
 const faceLine = createFaceLine();
@@ -97,15 +98,13 @@ async function main() {
     console.log('');
     warn(`ZENCORE wants to ${action} outside this folder:`);
     note(target);
+    const asks =
+      cols() >= 72
+        ? `  ${c.yellow('[y]')} allow once   ${c.yellow('[a]')} always this folder   ${c.yellow('[N]')} deny › `
+        : `  ${c.yellow('[y]')} once   ${c.yellow('[a]')} always   ${c.yellow('[N]')} deny › `;
     let ans = '';
     try {
-      ans = (
-        await rl.question(
-          `  ${c.yellow('[y]')} allow once   ${c.yellow('[a]')} always this folder   ${c.yellow('[N]')} deny › `,
-        )
-      )
-        .trim()
-        .toLowerCase();
+      ans = (await rl.question(asks)).trim().toLowerCase();
     } catch {
       return false;
     }
