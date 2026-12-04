@@ -11,6 +11,7 @@
     "start": "node src/cli.js",
     "bot": "node src/bale.js",
     "mem": "node src/mem.js",
+    "test:fa": "node src/farsi-test.js",
     "smoke": "node src/cli.js --task \"List the files in this folder and tell me what the project is.\""
   },
   "engines": {

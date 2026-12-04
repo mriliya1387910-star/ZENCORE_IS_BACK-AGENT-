@@ -79,7 +79,10 @@ export const config = {
   temperature: Number(process.env.AGENT_TEMP ?? 0.2),
   maxTokens: Number(process.env.AGENT_MAX_TOKENS ?? 900),
   maxSteps: Number(process.env.AGENT_MAX_STEPS ?? 12),
-  historyLimit: Number(process.env.AGENT_HISTORY ?? 10),
+  // Speed: fewer past messages, and each one capped, so the model has less to
+  // read before it can answer.
+  historyLimit: Number(process.env.AGENT_HISTORY ?? 8),
+  historyChars: Number(process.env.AGENT_HISTORY_CHARS ?? 2500),
 
   // Tools that can touch the shell are opt-in.
   allowShell: args.includes('--shell'),

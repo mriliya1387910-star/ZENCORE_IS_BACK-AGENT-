@@ -4,6 +4,31 @@ import { chat } from './lmstudio.js';
 import { runTool, TOOL_NAMES, TOOLS_DOC } from './tools.js';
 import { listFacts, searchFacts } from './memory.js';
 
+// The model drifts into casual chat Persian; this block holds it to written,
+// literary Persian (and away from word-by-word translation from English).
+const PERSIAN_STYLE = `## Persian (only when the user writes Persian)
+Write the answer in formal, literary Persian — like a book, never like a chat with a friend.
+- No spoken/casual words: خب، ببین، داداش، آره، باشه، اوکی، باحال، رفیق، چیه، دوستم، ممنون، نه بابا. Keep the tone of a writer, not a friend.
+- Word order: subject, then object, and the verb at the END. Never translate an English sentence word by word.
+  Wrong: «من رفتم به خانه دیروز.»  Right: «من دیروز به خانه رفتم.»
+  Wrong: «این است یک فایل.»  Right: «این یک فایل است.».
+- Persian punctuation inside Persian text: «،» «؛» «؟» و ««…»»، not the English ones.
+- Match the verb to its subject (من می‌روم / ما می‌رویم) and keep «را» in its place (کتاب را خواندم).
+- Keep technical words, tool names, file paths and code untranslated; the sentence around them stays Persian.
+- Never translate English words literally into rare Persian: container is «ظرف» or «محفظه», not «بسته‌ی منسوب»; keep is «نگهداری کردن», not «درخور داشتن».
+- Use ordinary formal words and no strange metaphors; write short, clear sentences, one idea in each.
+- Spell common words correctly: «دانلود» (not داونلوود)، «کدنویسی»، «رایانه»، «دسکتاپ».
+- Be short: one or two sentences for a simple request. No padding, no repetition.
+- Never answer in Finglish (salam, mikham, dorost); a Persian answer uses the Persian alphabet.
+`;
+
+// One more try when the answer is Persian but spoken/casual instead of written.
+const FORMAL_RETRY =
+  'پاسخ را دوباره بنویس، این بار با فارسی رسمی و ادبی و بدون هیچ واژه‌ی محاوره‌ای. ' +
+  'ترتیب واژه‌ها را درست کن و فعل را در پایان جمله بگذار. کوتاه بنویس.';
+const SLANG_PERSIAN =
+  /(?:^|[\s،؛.!؟?«»()\-])(?:خب|ببین|داداش|آره|باشه|اوکی|باحال|رفیق|چیه|دوستم|ممنون|نه بابا|خوبه)(?=$|[\s،؛.!؟?«»()\-])/;
+
 function buildSystemPrompt(memories, totalFacts = 0) {
   const memoryBlock = memories.length
     ? `\n## Long-term memory (things you already know about the user / this project)\n` +
@@ -63,7 +88,7 @@ ${TOOLS_DOC}
 - Do not repeat a failing tool call with the same arguments; change the approach.
 - When the task is complete, answer in plain text with a short summary and no JSON at all.
 - Never answer in a language the user did not use, and never answer in English to a Persian message.
-${memoryBlock}`;
+${PERSIAN_STYLE}${memoryBlock}`;
 }
 
 /** Find the first balanced JSON object in the model output that names a known tool. */
@@ -140,7 +165,10 @@ function fixNames(text) {
 }
 
 function trimHistory(history) {
-  return history.slice(-config.historyLimit);
+  return history.slice(-config.historyLimit).map((m) => ({
+    role: m.role,
+    content: String(m.content ?? '').slice(0, config.historyChars),
+  }));
 }
 
 // Small models drift into chat mode after a resume and start claiming they
@@ -321,6 +349,7 @@ export async function runTurn({ input, history = [], onTool = () => {}, log = ()
   ];
 
   let nudged = 0;
+  let styled = 0;
   // signature -> how many times it was sent, and whether it failed last time
   const seen = new Map();
   let consecutiveFailures = 0;
@@ -362,6 +391,19 @@ export async function runTurn({ input, history = [], onTool = () => {}, log = ()
           content: `LANGUAGE: the user wrote in ${languageOf(input) === 'en' ? 'English' : 'Persian'}. Reply in that language.`,
         });
         messages.push({ role: 'user', content: languageCorrection(input) });
+        continue;
+      }
+
+      // It answered in casual Persian instead of written Persian: ask once more.
+      if (styled < 1 && languageOf(answer) === 'fa' && SLANG_PERSIAN.test(answer)) {
+        styled++;
+        log('model answered in casual Persian — asking for written Persian');
+        messages.push({ role: 'assistant', content: reply });
+        messages.push({
+          role: 'system',
+          content: 'STYLE: formal, literary Persian only. No spoken words, no chat tone, verb at the end of the sentence.',
+        });
+        messages.push({ role: 'user', content: FORMAL_RETRY });
         continue;
       }
 
